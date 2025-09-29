@@ -1,0 +1,56 @@
+
+#include "/Engine/Private/Common.ush"
+
+SamplerState Sampler;
+
+Texture2D<float4> GhostColorTexture;
+Texture2D<float4> GhostNormalTexture;
+Texture2D<float4> RevealColorTexture;
+Texture2D<float4> TotalColorTexture;
+float4 CameraForwardVector;
+
+
+void MainPS(
+    float4 SvPosition : SV_POSITION,
+    out float4 OutColor : SV_Target0
+    )
+{
+    const float2 UV = SvPosition.xy * View.ViewSizeAndInvSize.zw;
+
+
+    const float4 RevealColor = Texture2DSample(RevealColorTexture, Sampler, UV);
+
+    if (RevealColor.r < 0.1f)
+    {
+        discard;
+    }
+    else
+    {
+        const float4 TotalColor = Texture2DSample(TotalColorTexture, Sampler, UV);
+        if (TotalColor.r < 0.1f)
+        {
+            OutColor.rgb = float3(0.1f, 0.2f, 0.05f);
+            OutColor.a = 0.7f;
+        }
+        else
+        {
+            const float4 GhostColor = Texture2DSample(GhostColorTexture, Sampler, UV);
+    
+            if (GhostColor.g > 0.1f)
+            {
+                float3 N = normalize(Texture2DSample(GhostNormalTexture, Sampler, UV).xyz);
+                float3 L = normalize(float3(1.0f, 1.3f, 1.5f));
+                float D = max(dot(N, L), 0.0f);
+
+                OutColor.rgb = (float3(0.0f, 1.0f, 0.0f) * ((D * 0.6f) + 0.1f));
+                OutColor.a = 1.0f;
+            }
+            else
+            {
+                OutColor.rgb = float3(0.1f, 0.2f, 0.05f);
+                OutColor.a = 0.7f;
+            }
+        }
+    }
+}
+
