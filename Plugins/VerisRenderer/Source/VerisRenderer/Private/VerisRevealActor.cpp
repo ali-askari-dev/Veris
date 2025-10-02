@@ -18,6 +18,4 @@ void AVerisRevealActor::BeginPlay()
 {
 	Super::BeginPlay();
 
-	GetStaticMeshComponent()->SetVisibleInSceneCaptureOnly(true);
-
 }

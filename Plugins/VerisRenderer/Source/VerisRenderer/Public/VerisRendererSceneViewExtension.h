@@ -39,6 +39,8 @@ protected:
 	virtual void PrePostProcessPass_RenderThread(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessingInputs& Inputs) override;
 
 
+	virtual void PreRenderView_RenderThread(FRDGBuilder& GraphBuilder, FSceneView& InView) override;
+
 private:
 	TMap<uint32, TRefCountPtr<IPooledRenderTarget>> GhostColorPerView_RenderThread;
 	TMap<uint32, TRefCountPtr<IPooledRenderTarget>> GhostNormalPerView_RenderThread;
@@ -50,4 +52,8 @@ private:
 
 	TSet<TWeakObjectPtr<UVerisGhostComponent>> GhostComponents;
 	TSet<TWeakObjectPtr<UVerisRevealComponent>> RevealComponents;
+
+
+public:
+	TMap<uint32, FIntRect> ViewRectPerView_RenderThread;
 };

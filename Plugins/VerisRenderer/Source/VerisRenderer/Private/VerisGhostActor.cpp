@@ -18,6 +18,4 @@ void AVerisGhostActor::OnConstruction(const FTransform& Transform)
 void AVerisGhostActor::BeginPlay()
 {
 	Super::BeginPlay();
-
-	GetStaticMeshComponent()->SetVisibleInSceneCaptureOnly(true);
 }

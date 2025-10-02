@@ -12,6 +12,7 @@ public class VerisRenderer : ModuleRules
 				
 
 		PrivateIncludePaths.Add(Path.Combine(GetModuleDirectory("Renderer"), "Internal"));
+		PrivateIncludePaths.Add(Path.Combine(GetModuleDirectory("Renderer"), "Private"));
 		
 		
 		PublicDependencyModuleNames.AddRange(

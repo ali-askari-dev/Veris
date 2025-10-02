@@ -14,6 +14,9 @@
 #include "VerisGhostComponent.h"
 #include "VerisRevealComponent.h"
 #include "PostProcess/PostProcessInputs.h"
+#include "SceneRendering.h"
+#include "SceneRendererInterface.h"
+#include "ScenePrivate.h"
 
 
 class FVerisPS : public FGlobalShader
@@ -29,10 +32,6 @@ public:
 		SHADER_PARAMETER_SAMPLER(SamplerState, Sampler)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GhostColorTexture)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GhostNormalTexture)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, RevealColorTexture)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, RevealNormalTexture)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, TotalColorTexture)
-		SHADER_PARAMETER(FVector4f, CameraForwardVector)
 
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
@@ -63,15 +62,19 @@ public:
 		, ParentExtension(InParentExtension)
 		, ViewId(InView.GetViewKey())
 		, ViewFeatureLevel(InView.GetFeatureLevel())
+		, ViewRect(FIntPoint(), InRenderTargetSize)
 	{
 	}
 
 	virtual void OnPreRender(FRDGBuilder& GraphBuilder)
 	{
+
+		if (ParentExtension->ViewRectPerView_RenderThread.Contains(ViewId))
+			RenderTargetSize = ParentExtension->ViewRectPerView_RenderThread[ViewId].Size();
 		
 		switch (GetRenderOutput())
 		{
-		case ERenderOutput::SceneColorAndDepth:
+		case ERenderOutput::SceneColorAndAlpha:
 		{
 			const FRDGTextureDesc TextureDesc = FRDGTextureDesc::Create2D(RenderTargetSize, PF_R8G8B8A8, FClearValueBinding(FLinearColor(0.0f, 0.0f, 0.0f, 0.0f)), TexCreate_RenderTargetable | TexCreate_ShaderResource);
 			RenderTargetTexture = GraphBuilder.CreateTexture(TextureDesc, TEXT("VerisGhostColorTexture"));
@@ -94,7 +97,7 @@ public:
 	{
 		switch (GetRenderOutput())
 		{
-		case ERenderOutput::SceneColorAndDepth:
+		case ERenderOutput::SceneColorAndAlpha:
 			ParentExtension->CollectGhostColor(ViewId, GraphBuilder.ConvertToExternalTexture(RenderTargetTexture));
 			break;
 		case ERenderOutput::Normal:
@@ -103,124 +106,18 @@ public:
 		}
 	}
 
-private:
-	FVerisRendererSceneViewExtension* ParentExtension;
-	const uint32 ViewId;
-	const ERHIFeatureLevel::Type ViewFeatureLevel;
-};
-
-
-class FVerisRevealRenderPass : public FCustomRenderPassBase
-{
-	IMPLEMENT_CUSTOM_RENDER_PASS(FVerisRevealRenderPass);
-
-public:
-	FVerisRevealRenderPass(
-		const FIntPoint& InRenderTargetSize,
-		FVerisRendererSceneViewExtension *InParentExtension,
-		const FSceneView& InView,
-		ERenderMode InRenderMode,
-		ERenderOutput InRenderOutput
-	)
-		: FCustomRenderPassBase(TEXT("VerisRevealRenderPass"), InRenderMode, InRenderOutput, InRenderTargetSize)
-		, ParentExtension(InParentExtension)
-		, ViewId(InView.GetViewKey())
-		, ViewFeatureLevel(InView.GetFeatureLevel())
+	void SetViewRect(const FIntRect& InViewRect)
 	{
-	}
-
-	virtual void OnPreRender(FRDGBuilder& GraphBuilder)
-	{
-
-		switch (GetRenderOutput())
-		{
-		case ERenderOutput::SceneColorAndDepth:
-		{
-			const FRDGTextureDesc TextureDesc = FRDGTextureDesc::Create2D(RenderTargetSize, PF_R8G8B8A8, FClearValueBinding::Black, TexCreate_RenderTargetable | TexCreate_ShaderResource);
-			RenderTargetTexture = GraphBuilder.CreateTexture(TextureDesc, TEXT("VerisRevealColorTexture"));
-			break;
-		}
-		case ERenderOutput::Normal:
-		{
-			const FRDGTextureDesc TextureDesc = FRDGTextureDesc::Create2D(RenderTargetSize, PF_R8G8B8A8_SNORM, FClearValueBinding::Black, TexCreate_RenderTargetable | TexCreate_ShaderResource);
-			RenderTargetTexture = GraphBuilder.CreateTexture(TextureDesc, TEXT("VerisRevealNormalTexture"));
-			break;
-		}
-		}
-
-		AddClearRenderTargetPass(GraphBuilder, RenderTargetTexture, FLinearColor::Black, FIntRect(FInt32Point(), RenderTargetSize));
-	}
-
-	virtual void OnPostRender(FRDGBuilder& GraphBuilder) override
-	{
-		switch (GetRenderOutput())
-		{
-		case ERenderOutput::SceneColorAndDepth:
-			ParentExtension->CollectRevealColor(ViewId, GraphBuilder.ConvertToExternalTexture(RenderTargetTexture));
-			break;
-		case ERenderOutput::Normal:
-			ParentExtension->CollectRevealNormal(ViewId, GraphBuilder.ConvertToExternalTexture(RenderTargetTexture));
-			break;
-		}
+		ViewRect = InViewRect;
+		RenderTargetSize = ViewRect.Size();
 	}
 
 private:
 	FVerisRendererSceneViewExtension* ParentExtension;
 	const uint32 ViewId;
 	const ERHIFeatureLevel::Type ViewFeatureLevel;
+	FIntRect ViewRect;
 };
-
-
-class FVerisTotalRenderPass : public FCustomRenderPassBase
-{
-	IMPLEMENT_CUSTOM_RENDER_PASS(FVerisTotalRenderPass);
-
-public:
-	FVerisTotalRenderPass(
-		const FIntPoint& InRenderTargetSize,
-		FVerisRendererSceneViewExtension *InParentExtension,
-		const FSceneView& InView,
-		ERenderMode InRenderMode,
-		ERenderOutput InRenderOutput
-	)
-		: FCustomRenderPassBase(TEXT("VerisTotalRenderPass"), InRenderMode, InRenderOutput, InRenderTargetSize)
-		, ParentExtension(InParentExtension)
-		, ViewId(InView.GetViewKey())
-		, ViewFeatureLevel(InView.GetFeatureLevel())
-	{
-	}
-
-	virtual void OnPreRender(FRDGBuilder& GraphBuilder)
-	{
-		switch (GetRenderOutput())
-		{
-		case ERenderOutput::SceneColorAndDepth:
-		{
-			const FRDGTextureDesc TextureDesc = FRDGTextureDesc::Create2D(RenderTargetSize, PF_R8G8B8A8, FClearValueBinding(FLinearColor(0.0f, 0.0f, 0.0f, 0.0f)), TexCreate_RenderTargetable | TexCreate_ShaderResource);
-			RenderTargetTexture = GraphBuilder.CreateTexture(TextureDesc, TEXT("VerisTotalColorTexture"));
-			break;
-		}
-		}
-
-		AddClearRenderTargetPass(GraphBuilder, RenderTargetTexture, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f), FIntRect(FInt32Point(), RenderTargetSize));
-	}
-
-	virtual void OnPostRender(FRDGBuilder& GraphBuilder) override
-	{
-		switch (GetRenderOutput())
-		{
-		case ERenderOutput::SceneColorAndDepth:
-			ParentExtension->CollectTotalColor(ViewId, GraphBuilder.ConvertToExternalTexture(RenderTargetTexture));
-			break;
-		}
-	}
-
-private:
-	FVerisRendererSceneViewExtension* ParentExtension;
-	const uint32 ViewId;
-	const ERHIFeatureLevel::Type ViewFeatureLevel;
-};
-
 
 
 
@@ -310,13 +207,12 @@ void FVerisRendererSceneViewExtension::BeginRenderViewFamily(FSceneViewFamily& I
 	const TWeakObjectPtr<UWorld> WorldPtr = GetWorld();
 	check(WorldPtr.IsValid());
 
+
 	FSceneInterface* Scene = GWorld->GetWorld()->Scene;
 
 	for (int32 ViewIndex = 0; ViewIndex < InViewFamily.Views.Num(); ++ViewIndex)
 	{
 		const FSceneView& InView = *InViewFamily.Views[ViewIndex];
-
-		InView.ViewUniformBuffer;
 
 		TSet<FPrimitiveComponentId> GhostPrimitiveIds;
 		for (const TWeakObjectPtr<UVerisGhostComponent>& ComponentPtr : GhostComponents)
@@ -363,10 +259,11 @@ void FVerisRendererSceneViewExtension::BeginRenderViewFamily(FSceneViewFamily& I
 			this,
 			InView,
 			FCustomRenderPassBase::ERenderMode::DepthAndBasePass,
-			FCustomRenderPassBase::ERenderOutput::SceneColorAndDepth
+			FCustomRenderPassBase::ERenderOutput::SceneColorAndAlpha
 		);
 		PassInput.CustomRenderPass = CustomPass;
 		Scene->AddCustomRenderPass(&InViewFamily, PassInput);
+
 
 		FVerisGhostRenderPass* NormalPass = new FVerisGhostRenderPass(
 			InView.UnscaledViewRect.Size(),
@@ -380,154 +277,7 @@ void FVerisRendererSceneViewExtension::BeginRenderViewFamily(FSceneViewFamily& I
 
 	}
 
-	for (int32 ViewIndex = 0; ViewIndex < InViewFamily.Views.Num(); ++ViewIndex)
-	{
 
-		const FSceneView& InView = *InViewFamily.Views[ViewIndex];
-
-		TSet<FPrimitiveComponentId> RevealPrimitiveIds;
-		for (const TWeakObjectPtr<UVerisRevealComponent>& ComponentPtr : RevealComponents)
-		{
-			TStrongObjectPtr<UVerisRevealComponent> Primitive = ComponentPtr.Pin();
-
-			if (Primitive.IsValid() && Primitive->bHoldout)
-			{
-				const FPrimitiveComponentId PrimId = Primitive->GetPrimitiveSceneId();
-
-				if (InView.ShowOnlyPrimitives.IsSet())
-				{
-					if (InView.ShowOnlyPrimitives.GetValue().Contains(PrimId))
-					{
-						RevealPrimitiveIds.Add(Primitive->GetPrimitiveSceneId());
-					}
-				}
-				else if (!InView.HiddenPrimitives.Contains(PrimId))
-				{
-					RevealPrimitiveIds.Add(Primitive->GetPrimitiveSceneId());
-				}
-			}
-		}
-
-
-		if (RevealPrimitiveIds.IsEmpty()) continue;
-
-
-		FSceneInterface::FCustomRenderPassRendererInput PassInput;
-		PassInput.EngineShowFlags = InViewFamily.EngineShowFlags;
-		PassInput.EngineShowFlags.DisableFeaturesForUnlit();
-		PassInput.EngineShowFlags.SetTranslucency(true);
-		PassInput.EngineShowFlags.SetUnlitViewmode(true);
-
-		PassInput.ViewLocation = InView.ViewMatrices.GetViewOrigin();
-		PassInput.ViewRotationMatrix = InView.ViewMatrices.GetViewMatrix().RemoveTranslation();
-		PassInput.ViewRotationMatrix.RemoveScaling();
-		PassInput.ProjectionMatrix = InView.ViewMatrices.GetProjectionMatrix();
-		PassInput.ViewActor = InView.ViewActor;
-
-		PassInput.ShowOnlyPrimitives = RevealPrimitiveIds;
-		PassInput.bIsSceneCapture = true;
-
-		FVerisRevealRenderPass* ColorPass = new FVerisRevealRenderPass(
-			InView.UnscaledViewRect.Size(),
-			this,
-			InView,
-			FCustomRenderPassBase::ERenderMode::DepthAndBasePass,
-			FCustomRenderPassBase::ERenderOutput::SceneColorAndDepth
-		);
-		PassInput.CustomRenderPass = ColorPass;
-		Scene->AddCustomRenderPass(&InViewFamily, PassInput);
-
-		FVerisRevealRenderPass* NormalPass = new FVerisRevealRenderPass(
-			InView.UnscaledViewRect.Size(),
-			this,
-			InView,
-			FCustomRenderPassBase::ERenderMode::DepthAndBasePass,
-			FCustomRenderPassBase::ERenderOutput::Normal
-		);
-		PassInput.CustomRenderPass = NormalPass;
-		Scene->AddCustomRenderPass(&InViewFamily, PassInput);
-
-	}
-
-	for (int32 ViewIndex = 0; ViewIndex < InViewFamily.Views.Num(); ++ViewIndex)
-	{
-
-		const FSceneView& InView = *InViewFamily.Views[ViewIndex];
-
-		TSet<FPrimitiveComponentId> TotalPrimitiveIds;
-		for (const TWeakObjectPtr<UVerisRevealComponent>& ComponentPtr : RevealComponents)
-		{
-			TStrongObjectPtr<UVerisRevealComponent> Primitive = ComponentPtr.Pin();
-
-			if (Primitive.IsValid() && Primitive->bHoldout)
-			{
-				const FPrimitiveComponentId PrimId = Primitive->GetPrimitiveSceneId();
-
-				if (InView.ShowOnlyPrimitives.IsSet())
-				{
-					if (InView.ShowOnlyPrimitives.GetValue().Contains(PrimId))
-					{
-						TotalPrimitiveIds.Add(Primitive->GetPrimitiveSceneId());
-					}
-				}
-				else if (!InView.HiddenPrimitives.Contains(PrimId))
-				{
-					TotalPrimitiveIds.Add(Primitive->GetPrimitiveSceneId());
-				}
-			}
-		}
-		for (const TWeakObjectPtr<UVerisGhostComponent>& ComponentPtr : GhostComponents)
-		{
-			TStrongObjectPtr<UVerisGhostComponent> Primitive = ComponentPtr.Pin();
-
-			if (Primitive.IsValid() && Primitive->bHoldout)
-			{
-				const FPrimitiveComponentId PrimId = Primitive->GetPrimitiveSceneId();
-
-				if (InView.ShowOnlyPrimitives.IsSet())
-				{
-					if (InView.ShowOnlyPrimitives.GetValue().Contains(PrimId))
-					{
-						TotalPrimitiveIds.Add(Primitive->GetPrimitiveSceneId());
-					}
-				}
-				else if (!InView.HiddenPrimitives.Contains(PrimId))
-				{
-					TotalPrimitiveIds.Add(Primitive->GetPrimitiveSceneId());
-				}
-			}
-		}
-
-
-
-		if (TotalPrimitiveIds.IsEmpty()) continue;
-
-
-		FSceneInterface::FCustomRenderPassRendererInput PassInput;
-		PassInput.EngineShowFlags = InViewFamily.EngineShowFlags;
-		PassInput.EngineShowFlags.DisableFeaturesForUnlit();
-		PassInput.EngineShowFlags.SetTranslucency(true);
-		PassInput.EngineShowFlags.SetUnlitViewmode(true);
-
-		PassInput.ViewLocation = InView.ViewMatrices.GetViewOrigin();
-		PassInput.ViewRotationMatrix = InView.ViewMatrices.GetViewMatrix().RemoveTranslation();
-		PassInput.ViewRotationMatrix.RemoveScaling();
-		PassInput.ProjectionMatrix = InView.ViewMatrices.GetProjectionMatrix();
-		PassInput.ViewActor = InView.ViewActor;
-
-		PassInput.ShowOnlyPrimitives = TotalPrimitiveIds;
-		PassInput.bIsSceneCapture = true;
-
-		FVerisTotalRenderPass* ColorPass = new FVerisTotalRenderPass(
-			InView.UnscaledViewRect.Size(),
-			this,
-			InView,
-			FCustomRenderPassBase::ERenderMode::DepthAndBasePass,
-			FCustomRenderPassBase::ERenderOutput::SceneColorAndDepth
-		);
-		PassInput.CustomRenderPass = ColorPass;
-		Scene->AddCustomRenderPass(&InViewFamily, PassInput);
-	}
 }
 
 
@@ -540,27 +290,27 @@ void FVerisRendererSceneViewExtension::PostRenderViewFamily_RenderThread(FRDGBui
 	RevealNormalPerView_RenderThread.Reset();
 
 	TotalColorPerView_RenderThread.Reset();
+
+	ViewRectPerView_RenderThread.Reset();
 }
 
 void FVerisRendererSceneViewExtension::PrePostProcessPass_RenderThread(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessingInputs& Inputs)
 {
+	if (!InView.bIsViewInfo)
+		return;
+
+	const FViewInfo& ViewInfo = static_cast<const FViewInfo&>(InView);
+	auto& S = ViewInfo.ViewRect;
+
+
 	TRefCountPtr<IPooledRenderTarget>* GhostColorRT = GhostColorPerView_RenderThread.Find(InView.GetViewKey());
 	TRefCountPtr<IPooledRenderTarget>* GhostNormalRT = GhostNormalPerView_RenderThread.Find(InView.GetViewKey());
-	TRefCountPtr<IPooledRenderTarget>* RevealColorRT = RevealColorPerView_RenderThread.Find(InView.GetViewKey());
-	TRefCountPtr<IPooledRenderTarget>* RevealNormalRT = RevealNormalPerView_RenderThread.Find(InView.GetViewKey());
-	TRefCountPtr<IPooledRenderTarget>* TotalColorRT = TotalColorPerView_RenderThread.Find(InView.GetViewKey());
 
 	if (!GhostColorRT) return;
 	if (!GhostNormalRT) return;
-	if (!RevealColorRT) return;
-	if (!RevealNormalRT) return;
-	if (!TotalColorRT) return;
 
 	FRDGTextureRef GhostColorTexture = GraphBuilder.RegisterExternalTexture(*GhostColorRT);
 	FRDGTextureRef GhostNormalTexture = GraphBuilder.RegisterExternalTexture(*GhostNormalRT);
-	FRDGTextureRef RevealColorTexture = GraphBuilder.RegisterExternalTexture(*RevealColorRT);
-	FRDGTextureRef RevealNormalTexture = GraphBuilder.RegisterExternalTexture(*RevealNormalRT);
-	FRDGTextureRef TotalColorTexture = GraphBuilder.RegisterExternalTexture(*TotalColorRT);
 
 	FVerisPS::FParameters* PassParameters = GraphBuilder.AllocParameters<FVerisPS::FParameters>();
 
@@ -570,10 +320,6 @@ void FVerisRendererSceneViewExtension::PrePostProcessPass_RenderThread(FRDGBuild
 	PassParameters->Sampler = TStaticSamplerState<>::GetRHI();
 	PassParameters->GhostColorTexture = GhostColorTexture;
 	PassParameters->GhostNormalTexture = GhostNormalTexture;
-	PassParameters->RevealColorTexture = RevealColorTexture;
-	PassParameters->RevealNormalTexture = RevealNormalTexture;
-	PassParameters->TotalColorTexture = TotalColorTexture;
-	PassParameters->CameraForwardVector = FVector4f(FVector3f(InView.ViewRotation.Vector()), 0.0f);
 
 	PassParameters->RenderTargets[0] = FRenderTargetBinding(Inputs.SceneTextures->GetContents()->SceneColorTexture, ERenderTargetLoadAction::ELoad);
 
@@ -587,8 +333,9 @@ void FVerisRendererSceneViewExtension::PrePostProcessPass_RenderThread(FRDGBuild
 		RDG_EVENT_NAME("Veris Merge PS"),
 		PixelShader,
 		PassParameters,
-		InView.UnscaledViewRect,
-		TStaticBlendState<CW_RGB, BO_Add, BF_SourceAlpha, BF_InverseSourceAlpha, BO_Add, BF_One, BF_Zero>::GetRHI()
+		S,
+		//TStaticBlendState<CW_RGB, BO_Add, BF_SourceAlpha, BF_InverseSourceAlpha, BO_Add, BF_One, BF_Zero>::GetRHI()
+		TStaticBlendState<CW_RGB>::GetRHI()
 	);
 
 
@@ -596,4 +343,15 @@ void FVerisRendererSceneViewExtension::PrePostProcessPass_RenderThread(FRDGBuild
 }
 
 
+
+void FVerisRendererSceneViewExtension::PreRenderView_RenderThread(FRDGBuilder& GraphBuilder, FSceneView& InView)
+{
+	if (InView.bIsViewInfo)
+	{
+		FViewInfo& ViewInfo = static_cast<FViewInfo&>(InView);
+		auto& S = ViewInfo.ViewRect;
+
+		ViewRectPerView_RenderThread.Add(InView.GetViewKey(), S);
+	}
+}
 
